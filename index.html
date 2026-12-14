@@ -596,7 +596,7 @@ function fecharMesa(){
   saveMesa(m);var nIt=m.itens.reduce(function(a,l){return a+l.qtd},0),dur=Math.max(1,Math.round((now()-(m.abertaTs||now()))/60000));audit('Fechou mesa','Mesa '+m.nome+' · '+money(c.total)+' no '+m.pagamento+' · '+nIt+' ite'+(nIt===1?'m':'ns')+' · aberta há '+(dur>=60?Math.floor(dur/60)+' h '+(dur%60)+' min':dur+' min')+(m.garcomNome?' · Garçom '+m.garcomNome:'')+(m.taxistaNome?' · Táxi '+m.taxistaNome:'')+(m.mais10?' · com 10%':' · sem 10%'));toast('Mesa '+m.nome+' fechada · '+money(c.total));
 }
 /* ---------- comissao dos garcons ---------- */
-var REGRAS=[['petisco','Petisco'],['ciranda','Ciranda'],['quinteto','Quinteto'],['caipe','Caipirinha (e caipvodka)'],['p2','Almoço p/ 2'],['p3','Almoço p/ 3'],['p4','Almoço p/ 4'],['p5','Almoço p/ 5'],['p6','Almoço p/ 6'],['balcao','Drink vendido no balcão'],['al50','Aluguel de R$ 50'],['al100','Aluguel de R$ 100'],['al150','Aluguel de R$ 150'],['al200','Aluguel de R$ 200']];
+var REGRAS=[['petisco','Petisco'],['ciranda','Ciranda'],['quinteto','Quinteto'],['cerveja','Cerveja vendida na barraca (qualquer mesa ou balcão)'],['caipe','Caipirinha (e caipvodka)'],['p2','Almoço p/ 2'],['p3','Almoço p/ 3'],['p4','Almoço p/ 4'],['p5','Almoço p/ 5'],['p6','Almoço p/ 6'],['balcao','Drink vendido no balcão'],['al50','Aluguel de R$ 50'],['al100','Aluguel de R$ 100'],['al150','Aluguel de R$ 150'],['al200','Aluguel de R$ 200']];
 function rotulo(k){var r=REGRAS.filter(function(x){return x[0]===k})[0];return r?r[1]:k}
 function garcom(id){return M.garcons.filter(function(g){return g.id===id})[0]}
 /* ---------- taxistas: ganham % do total da mesa (ja com os 10%); nessa mesa o garcom nao fica com os 10% ---------- */
@@ -657,11 +657,25 @@ function calcComissao(m,g){
   });
   return{total:total,linhas:REGRAS.map(function(r){return por[r[0]]}).filter(Boolean)};
 }
+var CERVRE=/antártica|antartica|brahma|amstel|heineken|cerveja|skol|stella|corona|budweiser|itaipava|devassa|bohemia|eisenbahn|original/i;
+function cervOf(m){
+  var gc=M.garcons.filter(function(g){return g.cerveja})[0];if(!gc)return null;
+  var v=(gc.regras&&gc.regras.cerveja)||0;if(!v)return null;
+  var q=0;m.itens.forEach(function(l){var it=item(l.itemId);if((!it||it.cat==='Bebidas')&&CERVRE.test(l.nome))q+=l.qtd});
+  return q?{garcomId:gc.id,nome:gc.nome,qtd:q,valor:v,total:round2(q*v)}:null;
+}
 function comissaoDia(){
   var map={},order=[],ab=0,totBal=0;
   function novo(id,nome){return{id:id,nome:nome,com:0,taxa:0,nMesas:0,total:0,por:{}}}
   M.garcons.forEach(function(g){map[g.id]=novo(g.id,g.nome);order.push(g.id)});
   fechadas().forEach(function(m){
+    var cv=cervOf(m);
+    if(cv){
+      var ev=map[cv.garcomId];if(!ev){ev=map[cv.garcomId]=novo(cv.garcomId,cv.nome);order.push(cv.garcomId)}
+      ev.com=round2(ev.com+cv.total);
+      var pv=ev.por.cerveja||(ev.por.cerveja={k:'cerveja',qtd:0,total:0});pv.qtd+=cv.qtd;pv.total=round2(pv.total+cv.total);
+      if(m.balcao)totBal=round2(totBal+cv.total);
+    }
     var c=comOf(m);if(!c)return;
     if(m.balcao)totBal=round2(totBal+c.total+(c.taxa||0));
     var e=map[c.garcomId];
@@ -692,9 +706,10 @@ function saveGarcom(){
   var oldEmail=g?(g.email||''):'';
   var cor=V.modal.cor||(g&&g.cor)||(g?gCor(g.id):GCORES[M.garcons.length%GCORES.length]);
   var gid3;
-  var balc=val('g-balcao')==='sim';
-  if(g){g.nome=nome;g.regras=regras;g.cor=cor;g.email=email;g.op=op;g.lanca=lanca;g.balcao=balc;gid3=g.id}else{gid3=gid('g');M.garcons.push({id:gid3,nome:nome,regras:regras,cor:cor,email:email,op:op,lanca:lanca,balcao:balc})}
+  var balc=val('g-balcao')==='sim',cerv=val('g-cerveja')==='sim';
+  if(g){g.nome=nome;g.regras=regras;g.cor=cor;g.email=email;g.op=op;g.lanca=lanca;g.balcao=balc;g.cerveja=cerv;gid3=g.id}else{gid3=gid('g');M.garcons.push({id:gid3,nome:nome,regras:regras,cor:cor,email:email,op:op,lanca:lanca,balcao:balc,cerveja:cerv})}
   if(balc)M.garcons.forEach(function(x){if(x.id!==gid3)x.balcao=false});
+  if(cerv)M.garcons.forEach(function(x){if(x.id!==gid3)x.cerveja=false});
   saveGarcons();syncAcesso(gid3,email,oldEmail);audit('Garçom','Salvou '+nome+(email?' · '+email:'')+(op?' · acesso de caixa':lanca?' · lança só as mesas dele':''));toast('Garçom salvo');return true;
 }
 /* ---------- despesas do dia ---------- */
@@ -748,6 +763,8 @@ async function fecharDia(){
   if(!ok){toast('Não consegui fechar o dia. Tente de novo.');return}
   var porG={};
   f.forEach(function(m){
+    var cv=cervOf(m);
+    if(cv){var ov=porG[cv.garcomId]||(porG[cv.garcomId]={garcomId:cv.garcomId,nome:cv.nome,ts:now(),dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});ov.com=round2(ov.com+cv.total);ov.cervQtd=(ov.cervQtd||0)+cv.qtd;ov.cervTotal=round2((ov.cervTotal||0)+cv.total)}
     var c=comOf(m);if(!c||!c.garcomId)return;
     var o=porG[c.garcomId]||(porG[c.garcomId]={garcomId:c.garcomId,nome:c.nome,ts:now(),dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});
     o.com=round2(o.com+c.total);o.taxa=round2(o.taxa+(c.taxa||0));o.nMesas+=1;if(taxiOf(m))o.nTaxi+=1;
@@ -1183,7 +1200,7 @@ function sHoje(){
   h+='</section>';seg('dias');h+='<section class="sec"><h2>Itens tirados das mesas</h2>';
   h+=M.log.length?M.log.slice(0,15).map(function(c){return '<div class="alert"><span><b>Mesa '+esc(c.mesa)+':</b> '+esc(c.item)+' ('+money(c.valor)+') · '+esc(c.motivo)+' · '+ago(c.ts)+' atrás</span></div>'}).join(''):'<p class="empty">Nada foi tirado. Quando alguém tirar um item, aparece aqui.</p>';
   h+='</section>';
-  var CTA='<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>69 · 22/11 18:40</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section><section class="sec"><h2>Começar do zero</h2><p class="muted small">Use depois de testar, antes de abrir de verdade.</p><button class="btn danger block" data-a="conf">Limpar dados de teste</button></section>';
+  var CTA='<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section><section class="sec"><h2>Começar do zero</h2><p class="muted small">Use depois de testar, antes de abrir de verdade.</p><button class="btn danger block" data-a="conf">Limpar dados de teste</button></section>';
   seg('mais');
   var rt=V.rtab||'dia',nd=Object.keys(M.dias).length,nm=ab.length+fe.length;
   var sub2=[['dia','Hoje',rt==='dia','hoje'],['mesas','Fechadas · '+fe.length,rt==='mesas','fechadas'],['dias','Dias'+(nd?' · '+nd:''),rt==='dias'],['mais','Mais',rt==='mais']];
@@ -1216,7 +1233,7 @@ function modalHTML(){
   }
   if(M2.type==='garcom'){
     var novoG=M2.id==='new',gg2=novoG?{nome:'',regras:{}}:(garcom(M2.id)||{nome:'',regras:{}});
-    return '<div class="sheet"><h2>'+(novoG?'Novo garçom':'Editar garçom')+'</h2><label class="f"><span>Nome</span><input id="g-nome" value="'+esc(gg2.nome)+'"></label><label class="f"><span>E-mail para ele entrar no app (opcional)</span><input id="g-email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" value="'+esc(gg2.email||'')+'" placeholder="garcom@email.com"></label><label class="f"><span>O que ele pode fazer no app</span><select id="g-nivel">'+[['ver','Só consultar as mesas e os ganhos dele'],['lanca','Lançar e fechar só as mesas dele'],['caixa','Acesso de caixa: todas as mesas (sem Gestão)']].map(function(o){var cur=gg2.op?'caixa':gg2.lanca?'lanca':'ver';return '<option value="'+o[0]+'"'+(cur===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></label><label class="f"><span>Ganha comissão das vendas do balcão? (só um garçom por vez)</span><select id="g-balcao"><option value="nao"'+(gg2.balcao?'':' selected')+'>Não</option><option value="sim"'+(gg2.balcao?' selected':'')+'>Sim, ele ganha dos drinks vendidos no balcão</option></select></label><p class="muted small" style="margin-top:12px">Cor dele</p><div class="swatches">'+GCORES.map(function(c){var cur=M2.cor||gg2.cor||(novoG?GCORES[M.garcons.length%GCORES.length]:gCor(gg2.id));return '<button type="button" class="sw" style="background:'+c+'" data-a="g-cor" data-v="'+c+'" aria-label="cor" aria-pressed="'+(cur===c)+'"></button>'}).join('')+'</div><p class="muted small" style="margin-top:14px">Quanto ele ganha por unidade vendida (R$)</p>'+
+    return '<div class="sheet"><h2>'+(novoG?'Novo garçom':'Editar garçom')+'</h2><label class="f"><span>Nome</span><input id="g-nome" value="'+esc(gg2.nome)+'"></label><label class="f"><span>E-mail para ele entrar no app (opcional)</span><input id="g-email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" value="'+esc(gg2.email||'')+'" placeholder="garcom@email.com"></label><label class="f"><span>O que ele pode fazer no app</span><select id="g-nivel">'+[['ver','Só consultar as mesas e os ganhos dele'],['lanca','Lançar e fechar só as mesas dele'],['caixa','Acesso de caixa: todas as mesas (sem Gestão)']].map(function(o){var cur=gg2.op?'caixa':gg2.lanca?'lanca':'ver';return '<option value="'+o[0]+'"'+(cur===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select></label><label class="f"><span>Ganha comissão das vendas do balcão? (só um garçom por vez)</span><select id="g-balcao"><option value="nao"'+(gg2.balcao?'':' selected')+'>Não</option><option value="sim"'+(gg2.balcao?' selected':'')+'>Sim, ele ganha dos drinks vendidos no balcão</option></select></label><label class="f"><span>Ganha por toda cerveja vendida na barraca? (só um garçom por vez)</span><select id="g-cerveja"><option value="nao"'+(gg2.cerveja?'':' selected')+'>Não</option><option value="sim"'+(gg2.cerveja?' selected':'')+'>Sim, de qualquer mesa ou balcão (o valor por cerveja fica na lista abaixo)</option></select></label><p class="muted small" style="margin-top:12px">Cor dele</p><div class="swatches">'+GCORES.map(function(c){var cur=M2.cor||gg2.cor||(novoG?GCORES[M.garcons.length%GCORES.length]:gCor(gg2.id));return '<button type="button" class="sw" style="background:'+c+'" data-a="g-cor" data-v="'+c+'" aria-label="cor" aria-pressed="'+(cur===c)+'"></button>'}).join('')+'</div><p class="muted small" style="margin-top:14px">Quanto ele ganha por unidade vendida (R$)</p>'+
       REGRAS.map(function(r){return '<label class="f"><span>'+r[1]+'</span><input id="g-r-'+r[0]+'" inputmode="decimal" value="'+esc(String((gg2.regras&&gg2.regras[r[0]])||0).replace('.',','))+'"></label>'}).join('')+
       '<p class="muted small" style="margin-top:10px">Mudar os valores vale só para as próximas mesas fechadas.</p><div class="btns"><button class="btn" data-a="x">Cancelar</button><button class="btn primary" data-primary data-a="g-ok">Salvar</button></div>'+
       (novoG?'':'<button class="btn danger block" style="margin-top:10px" data-a="g-del">Remover garçom</button>')+'</div>';
@@ -1348,7 +1365,7 @@ function sGHoje(){
     }
     return '<button class="row tap'+(m.status==='aberta'?'':' ')+'" style="border-left:8px solid '+(m.status==='aberta'?'var(--accent)':'var(--ok)')+'" data-a="expand" data-k="g'+m.id+'"><div class="grow"><strong>Mesa '+esc(m.nome)+'</strong><div class="muted small">'+(m.status==='aberta'?'aberta há '+ago(m.abertaTs):'fechada')+(x.taxi?' · Táxi '+esc(x.taxi):'')+'</div></div><span style="text-align:right"><b class="num">'+money(tot)+'</b><div class="small num" style="color:var(--teal)">você '+money(round2(x.com+x.taxa))+'</div></span></button>'+det;
   }).join('');
-  h+='</section><section class="sec"><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>69 · 22/11 18:40</b></p><button class="btn block" data-a="logout">Sair da conta</button></section>';
+  h+='</section><section class="sec"><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p><button class="btn block" data-a="logout">Sair da conta</button></section>';
   return{top:topTab(g?g.nome:'Meu dia',new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'})),main:h,foot:navG()};
 }
 function sGDias(){
@@ -1358,7 +1375,7 @@ function sGDias(){
     var o=V.open['d'+d.id],dt=new Date(d.ts).toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'}),det='';
     if(o){
       var por={};(d.mesas||[]).forEach(function(m){(m.itens||[]).forEach(function(l){por[l.nome]=(por[l.nome]||0)+l.qtd})});
-      det='<div class="card"><div class="sumrow"><span>Mesas</span><b>'+d.nMesas+'</b></div><div class="sumrow"><span>Comissão dos itens</span><b class="num">'+money(d.com)+'</b></div><div class="sumrow"><span>Os 10% das mesas</span><b class="num">'+money(d.taxa)+'</b></div>'+(d.nTaxi?'<div class="sumrow"><span>Mesas de táxi</span><b>'+d.nTaxi+' (sem os 10%)</b></div>':'')+
+      det='<div class="card"><div class="sumrow"><span>Mesas</span><b>'+d.nMesas+'</b></div><div class="sumrow"><span>Comissão dos itens (inclui cerveja)</span><b class="num">'+money(d.com)+'</b></div>'+(d.cervQtd?'<div class="sumrow"><span>Cervejas vendidas na barraca</span><b class="num">'+d.cervQtd+' · '+money(d.cervTotal)+'</b></div>':'')+'<div class="sumrow"><span>Os 10% das mesas</span><b class="num">'+money(d.taxa)+'</b></div>'+(d.nTaxi?'<div class="sumrow"><span>Mesas de táxi</span><b>'+d.nTaxi+' (sem os 10%)</b></div>':'')+
         '<hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><h2 style="margin-bottom:6px;font-size:16px">Mesas</h2>'+(d.mesas||[]).map(function(m){return '<div class="sumrow"><span>Mesa '+esc(m.nome)+(m.taxi?' · Táxi '+esc(m.taxi):'')+'</span><b class="num">'+money(round2((m.com||0)+(m.taxa||0)))+'</b></div>'}).join('')+
         '<hr style="border:0;border-top:1px solid var(--line);margin:8px 0"><h2 style="margin-bottom:6px;font-size:16px">O que vendeu</h2>'+Object.keys(por).sort(function(a,b){return por[b]-por[a]}).map(function(n){return '<div class="sumrow"><span>'+esc(n)+'</span><b>'+por[n]+' un.</b></div>'}).join('')+'</div>';
     }
@@ -1380,7 +1397,7 @@ function sGanhosDiasOp(){
 }
 function sContaOp(){
   var g=garcom(GM.gid);
-  return{top:topTab(g?g.nome:'Conta','Acesso de caixa'),main:'<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>69 · 22/11 18:40</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section>',foot:navHTML()};
+  return{top:topTab(g?g.nome:'Conta','Acesso de caixa'),main:'<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section>',foot:navHTML()};
 }
 function render(){
   var r;
