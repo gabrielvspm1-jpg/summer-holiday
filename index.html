@@ -750,13 +750,20 @@ function resumoDia(){
   o.liquido=round2(o.total-o.garconsM-o.taxis.total-o.desp.total);
   return o;
 }
-async function fecharDia(){
+function diaRef(){
+  var t=null;fechadas().forEach(function(m){var x=m.fechadaTs||m.abertaTs;if(x&&(t===null||x<t))t=x});
+  var d=new Date(t===null?now():t);d.setHours(12,0,0,0);return d.getTime();
+}
+function dataISO(ts){var d=new Date(ts),z=function(n){return (n<10?'0':'')+n};return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())}
+function parseDataISO(v){var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v||'');if(!m)return null;var d=new Date(+m[1],+m[2]-1,+m[3],12,0,0);return isNaN(d.getTime())?null:d.getTime()}
+async function fecharDia(tsDia){
+  tsDia=tsDia||diaRef();
   reparaMesas();
   var r=resumoDia(),dia=gid('d'),its=menuList().filter(function(x){return x.estoque});
   var snap=its.map(function(x){return{id:x.id,nome:x.nome,qtd:restam(x.id)}});
   var f=fechadas();
   V.modal=null;toast('Fechando o dia…');
-  var ok=await writeNow('dias/'+dia,{ts:now(),total:r.total,taxa:r.taxa,nMesas:r.nMesas,qPet:r.qPet,qAlm:r.qAlm,tBal:r.bT,qBal:r.bQ,itens:r.itens,porForma:r.porForma,top:r.top,
+  var ok=await writeNow('dias/'+dia,{ts:tsDia,total:r.total,taxa:r.taxa,nMesas:r.nMesas,qPet:r.qPet,qAlm:r.qAlm,tBal:r.bT,qBal:r.bQ,itens:r.itens,porForma:r.porForma,top:r.top,
     estoque:snap.map(function(s){return{nome:s.nome,qtd:s.qtd}}),abertas:r.abertas.map(function(m){return m.nome}),
     garcons:r.garcons.list.filter(function(g){return g.total>0}).map(function(g){return{nome:g.nome,total:g.total,com:g.com,taxa:g.taxa,linhas:g.linhas.map(function(l){return{k:l.k,qtd:l.qtd,total:l.total}})}}),
     garconsTotal:r.garconsM,taxis:r.taxis.list.filter(function(t){return t.total>0}).map(function(t){return{nome:t.nome,nMesas:t.nMesas,total:t.total}}),taxisTotal:r.taxis.total,despesas:r.desp.list.map(function(d){return{desc:d.desc,valor:d.valor,tipo:d.tipo||'gasto'}}),despesasTotal:r.desp.total,diariasTotal:r.desp.diarias,liquido:r.liquido});
@@ -764,9 +771,9 @@ async function fecharDia(){
   var porG={};
   f.forEach(function(m){
     var cv=cervOf(m);
-    if(cv){var ov=porG[cv.garcomId]||(porG[cv.garcomId]={garcomId:cv.garcomId,nome:cv.nome,ts:now(),dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});ov.com=round2(ov.com+cv.total);ov.cervQtd=(ov.cervQtd||0)+cv.qtd;ov.cervTotal=round2((ov.cervTotal||0)+cv.total)}
+    if(cv){var ov=porG[cv.garcomId]||(porG[cv.garcomId]={garcomId:cv.garcomId,nome:cv.nome,ts:tsDia,dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});ov.com=round2(ov.com+cv.total);ov.cervQtd=(ov.cervQtd||0)+cv.qtd;ov.cervTotal=round2((ov.cervTotal||0)+cv.total)}
     var c=comOf(m);if(!c||!c.garcomId)return;
-    var o=porG[c.garcomId]||(porG[c.garcomId]={garcomId:c.garcomId,nome:c.nome,ts:now(),dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});
+    var o=porG[c.garcomId]||(porG[c.garcomId]={garcomId:c.garcomId,nome:c.nome,ts:tsDia,dia:dia,com:0,taxa:0,total:0,nMesas:0,nTaxi:0,mesas:[]});
     o.com=round2(o.com+c.total);o.taxa=round2(o.taxa+(c.taxa||0));o.nMesas+=1;if(taxiOf(m))o.nTaxi+=1;
     o.mesas.push({nome:m.nome,total:m.total,com:c.total,taxa:c.taxa||0,taxi:taxiOf(m)?taxiOf(m).nome:'',itens:m.itens.map(function(l){return{nome:l.nome,qtd:l.qtd}})});
   });
@@ -1200,7 +1207,7 @@ function sHoje(){
   h+='</section>';seg('dias');h+='<section class="sec"><h2>Itens tirados das mesas</h2>';
   h+=M.log.length?M.log.slice(0,15).map(function(c){return '<div class="alert"><span><b>Mesa '+esc(c.mesa)+':</b> '+esc(c.item)+' ('+money(c.valor)+') · '+esc(c.motivo)+' · '+ago(c.ts)+' atrás</span></div>'}).join(''):'<p class="empty">Nada foi tirado. Quando alguém tirar um item, aparece aqui.</p>';
   h+='</section>';
-  var CTA='<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section><section class="sec"><h2>Começar do zero</h2><p class="muted small">Use depois de testar, antes de abrir de verdade.</p><button class="btn danger block" data-a="conf">Limpar dados de teste</button></section>';
+  var CTA='<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>71 · 19/12 09:00</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section><section class="sec"><h2>Começar do zero</h2><p class="muted small">Use depois de testar, antes de abrir de verdade.</p><button class="btn danger block" data-a="conf">Limpar dados de teste</button></section>';
   seg('mais');
   var rt=V.rtab||'dia',nd=Object.keys(M.dias).length,nm=ab.length+fe.length;
   var sub2=[['dia','Hoje',rt==='dia','hoje'],['mesas','Fechadas · '+fe.length,rt==='mesas','fechadas'],['dias','Dias'+(nd?' · '+nd:''),rt==='dias'],['mais','Mais',rt==='mais']];
@@ -1301,6 +1308,8 @@ function modalHTML(){
     if(r.top.length)h+='<div class="card" style="margin-top:10px"><h2 style="margin-bottom:6px">Mais vendidos</h2>'+r.top.map(function(t){return '<div class="sumrow"><span>'+esc(t.nome)+'</span><b>'+t.qtd+' un.</b></div>'}).join('')+'</div>';
     var est=menuList().filter(function(x){return x.estoque});
     if(est.length)h+='<div class="card" style="margin-top:10px"><h2 style="margin-bottom:6px">Restam no estoque</h2>'+est.map(function(x){var q=restam(x.id);return '<div class="sumrow"><span>'+esc(x.nome)+'</span><b style="color:'+(q<=(x.min||0)?'var(--amber)':'inherit')+'">'+q+'</b></div>'}).join('')+'</div>';
+    var dr=diaRef(),jaTem=Object.keys(M.dias).some(function(k){return dataISO(M.dias[k].ts)===dataISO(dr)});
+    h+='<label class="f" style="margin-top:12px"><span>Data deste dia (a data em que você trabalhou)</span><input id="fd-data" type="date" value="'+dataISO(dr)+'"></label><p class="muted small" style="margin:4px 0 0">O app sugere a data da primeira venda fechada. Se esqueceu de fechar ontem, é só deixar a data de ontem.'+(jaTem?' <b style="color:var(--amber)">Atenção: já existe um dia fechado com essa data.</b>':'')+'</p>';
     h+='<p class="muted small" style="margin-top:10px">Depois de fechado, o dia vai para o histórico e fica só para leitura.</p><div class="btns"><button class="btn" data-a="x">Voltar</button><button class="btn primary" data-a="fd-ok">Fechar o dia</button></div></div>';
     return h;
   }
@@ -1365,7 +1374,7 @@ function sGHoje(){
     }
     return '<button class="row tap'+(m.status==='aberta'?'':' ')+'" style="border-left:8px solid '+(m.status==='aberta'?'var(--accent)':'var(--ok)')+'" data-a="expand" data-k="g'+m.id+'"><div class="grow"><strong>Mesa '+esc(m.nome)+'</strong><div class="muted small">'+(m.status==='aberta'?'aberta há '+ago(m.abertaTs):'fechada')+(x.taxi?' · Táxi '+esc(x.taxi):'')+'</div></div><span style="text-align:right"><b class="num">'+money(tot)+'</b><div class="small num" style="color:var(--teal)">você '+money(round2(x.com+x.taxa))+'</div></span></button>'+det;
   }).join('');
-  h+='</section><section class="sec"><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p><button class="btn block" data-a="logout">Sair da conta</button></section>';
+  h+='</section><section class="sec"><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>71 · 19/12 09:00</b></p><button class="btn block" data-a="logout">Sair da conta</button></section>';
   return{top:topTab(g?g.nome:'Meu dia',new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'})),main:h,foot:navG()};
 }
 function sGDias(){
@@ -1397,7 +1406,7 @@ function sGanhosDiasOp(){
 }
 function sContaOp(){
   var g=garcom(GM.gid);
-  return{top:topTab(g?g.nome:'Conta','Acesso de caixa'),main:'<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>70 · 13/12 21:50</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section>',foot:navHTML()};
+  return{top:topTab(g?g.nome:'Conta','Acesso de caixa'),main:'<section class="sec"><h2>Conta</h2><div class="note">Entrou como <b>'+esc(USER&&USER.email||'')+'</b></div><p class="muted small">Versão do app: <b>71 · 19/12 09:00</b></p>'+'<button class="btn block" data-a="som" style="margin-bottom:10px">'+(somOn()?'🔔 Aviso de pedido novo: LIGADO':'🔕 Aviso de pedido novo: desligado')+'</button><p class="muted small">Toca um som e vibra (no Android) quando outro celular lança um pedido. Funciona com o app aberto e a tela ligada.</p>'+'<button class="btn block" data-a="logout">Sair da conta</button></section>',foot:navHTML()};
 }
 function render(){
   var r;
@@ -1543,7 +1552,7 @@ document.addEventListener('click',function(e){
     case 'item':V.modal={type:'item',id:d.i};break;
     case 'item-ok':if(saveItem())V.modal=null;else return;break;
     case 'fd':V.modal={type:'fechardia'};break;
-    case 'fd-ok':fecharDia().then(rq);break;
+    case 'fd-ok':fecharDia(parseDataISO(val('fd-data'))).then(rq);break;
     case 'conf':V.modal={type:'confirm'};break;
     case 'conf-ok':if(val('f-limpar').trim().toUpperCase()!=='LIMPAR'){toast('Escreva LIMPAR para confirmar');return}limparTeste().then(rq);break;
     case 'precos-novos':var np=aplicarPrecos();toast(np?np+' preço(s) atualizado(s)':'Os petiscos já estão com os preços novos');break;
